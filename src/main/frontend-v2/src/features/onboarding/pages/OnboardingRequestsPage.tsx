@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -44,7 +44,7 @@ import type { OnboardingRequestResponse } from '../api/onboardingApi';
 import { useAppSelector } from '@app/store';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { getAuthHeaders } from '@shared/utils/authHeaders';
-import { readErrorMessage, normalizeEmail } from '@shared/utils/apiError';
+import { actionErrorMessage, readErrorMessage, normalizeEmail } from '@shared/utils/apiError';
 
 type StatusFilter = '' | 'Pending' | 'Clarification' | 'Authorised' | 'Rejected';
 
@@ -83,6 +83,8 @@ export function OnboardingRequestsPage() {
   const [reviewAction, setReviewAction] = useState<'Authorise' | 'Clarification' | 'Reject'>('Authorise');
   const [reviewTarget, setReviewTarget] = useState<OnboardingRequestResponse | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
+  // Keep completed accounts during this page session so a failed review can be retried.
+  const createdAccounts = useRef(new Map<string, string>());
 
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
@@ -200,6 +202,7 @@ export function OnboardingRequestsPage() {
     if (submitting) return;
     setSubmitting(true);
     setError('');
+    setSuccess('');
     try {
       // For Authorise: first create coordinator account, then update request with returned userId
       if (reviewAction === 'Authorise') {
@@ -215,50 +218,67 @@ export function OnboardingRequestsPage() {
         const headers = getAuthHeadersWithJson();
 
         // Step 1: Create coordinator account in volunteering service
-        const onboardResp = await fetch(
-          `${volunteeringBase}/api/v1/serve-volunteering/user/onboard`,
-          {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              role: ['nCoordinator'],
-              agencyId: reviewTarget.agencyId,
-              contactDetails: {
-                email: normalizeEmail(reviewTarget.email),
-                mobile: reviewTarget.mobile,
-                address: { city: '', state: '', country: 'India' },
-              },
-              identityDetails: {
-                fullname: reviewTarget.coordinatorName,
-                name: reviewTarget.coordinatorName,
-                gender: 'Male',
-                dob: '2000-01-01',
-                Nationality: 'India',
-              },
-              status: 'Active',
-            }),
-          },
-        );
+        let newUserId = createdAccounts.current.get(reviewTarget.id);
+        if (newUserId === undefined) {
+          const onboardResp = await fetch(
+            `${volunteeringBase}/api/v1/serve-volunteering/user/onboard`,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                role: ['nCoordinator'],
+                agencyId: reviewTarget.agencyId,
+                contactDetails: {
+                  email: normalizeEmail(reviewTarget.email),
+                  mobile: reviewTarget.mobile,
+                  address: { city: '', state: '', country: 'India' },
+                },
+                identityDetails: {
+                  fullname: reviewTarget.coordinatorName,
+                  name: reviewTarget.coordinatorName,
+                  gender: 'Male',
+                  dob: '2000-01-01',
+                  Nationality: 'India',
+                },
+                status: 'Active',
+              }),
+            },
+          ).catch((err: unknown) => {
+            throw new Error('Failed to create coordinator account: ' +
+              actionErrorMessage(err, 'Please check your connection and try again.'));
+          });
 
-        if (!onboardResp.ok) {
-          // 409 = a user with this email already exists, 503 = try again shortly
-          throw new Error(
-            await readErrorMessage(onboardResp, `Failed to create coordinator account (${onboardResp.status})`),
-          );
+          if (!onboardResp.ok) {
+            // 409 = a user with this email already exists, 503 = try again shortly
+            throw new Error(
+              'Failed to create coordinator account: ' +
+                await readErrorMessage(onboardResp, `HTTP ${onboardResp.status}`),
+            );
+          }
+
+          const onboardData = await onboardResp.json().catch(() => {
+            throw new Error('Account creation succeeded, but its response could not be read. Verify the existing account before retrying.');
+          });
+          // Extract the new user's osid from the response
+          const accountId: string = onboardData?.result?.Users?.osid || onboardData?.osid || onboardData?.id || '';
+          newUserId = accountId;
+          createdAccounts.current.set(reviewTarget.id, accountId);
         }
 
-        const onboardData = await onboardResp.json();
-        // Extract the new user's osid from the response
-        const newUserId = onboardData?.result?.Users?.osid || onboardData?.osid || onboardData?.id || '';
-
         // Step 2: Update onboarding request with the new userId
-        await reviewRequest({
-          requestId: reviewTarget.id,
-          action: 'Authorise',
-          notes: reviewNotes.trim() || undefined,
-          userId: newUserId || undefined,
-        }).unwrap();
+        try {
+          await reviewRequest({
+            requestId: reviewTarget.id,
+            action: 'Authorise',
+            notes: reviewNotes.trim() || undefined,
+            userId: newUserId || undefined,
+          }).unwrap();
+        } catch (err) {
+          throw new Error('Coordinator account created, but recording the Authorise review failed: ' +
+            actionErrorMessage(err, 'Please try again to record the review.'));
+        }
 
+        createdAccounts.current.delete(reviewTarget.id);
         setSuccess(`${reviewTarget.coordinatorName} has been authorised. Login credentials sent to their mobile.`);
         setReviewDialog(false);
         setTimeout(() => setSuccess(''), 5000);
@@ -281,7 +301,7 @@ export function OnboardingRequestsPage() {
       setReviewDialog(false);
       setTimeout(() => setSuccess(''), 5000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to process review. Please try again.');
+      setError(actionErrorMessage(err, 'Failed to process review. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -330,7 +350,7 @@ export function OnboardingRequestsPage() {
       )}
 
       {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {error && !reviewDialog && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
       {/* Status tabs */}
       <Tabs
@@ -573,6 +593,7 @@ export function OnboardingRequestsPage() {
           {reviewAction === 'Reject' && '❌ Reject Request'}
         </DialogTitle>
         <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           {reviewTarget && (
             <Stack spacing={2} sx={{ mt: 1 }}>
               <Paper variant="outlined" sx={{ p: 2 }}>

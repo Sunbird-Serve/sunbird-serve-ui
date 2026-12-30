@@ -39,7 +39,7 @@ import { PageHeader } from '@shared/components';
 import { StatusChip } from '@features/dashboard/components/StatusChip';
 import { getAuthHeaders, getAuthHeadersWithJson } from '@shared/utils/authHeaders';
 import { apiUrl } from '@shared/utils/apiUrls';
-import { readErrorMessage } from '@shared/utils/apiError';
+import { actionErrorMessage, readErrorMessage, requireOk } from '@shared/utils/apiError';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL_NEED;
 
@@ -281,8 +281,10 @@ export function CoordinatorsPage() {
   const handleAssignEntity = async () => {
     if (!assignTarget || !selectedEntity) return;
     setActionLoading(true);
+    setError('');
+    setSuccess('');
     try {
-      await fetch(`${BASE_URL}/api/v1/serve-need/entity/assign`, {
+      const response = await fetch(`${BASE_URL}/api/v1/serve-need/entity/assign`, {
         method: 'POST',
         headers: getAuthHeadersWithJson(),
         body: JSON.stringify({
@@ -290,11 +292,12 @@ export function CoordinatorsPage() {
           userId: assignTarget.osid,
         }),
       });
+      await requireOk(response, 'Failed to assign entity.');
       setSuccess(`Entity "${selectedEntity.name}" assigned to ${assignTarget.identityDetails?.fullname || ''}.`);
       setAssignDialog(false);
       setSelectedEntity(null);
       setTimeout(() => setSuccess(''), 4000);
-    } catch { setError('Failed to assign entity.'); }
+    } catch (err) { setError(actionErrorMessage(err, 'Failed to assign entity.')); }
     finally { setActionLoading(false); }
   };
 
@@ -307,7 +310,7 @@ export function CoordinatorsPage() {
       />
 
       {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {error && !assignDialog && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
       {/* Stats */}
       <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -441,6 +444,7 @@ export function CoordinatorsPage() {
       <Dialog open={assignDialog} onClose={() => setAssignDialog(false)} maxWidth="sm" fullWidth>
         <DialogTitle>Assign Entity to {assignTarget?.identityDetails?.fullname || ''}</DialogTitle>
         <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Typography variant="body2" color="text.secondary">
               Select an entity to assign to this coordinator:
