@@ -26,6 +26,7 @@ import FactCheckIcon from '@mui/icons-material/FactCheck';
 import { useAppSelector } from '@app/store';
 import { PageHeader } from '@shared/components';
 import { StatusChip } from '@features/dashboard/components/StatusChip';
+import { actionErrorMessage, requireOk } from '@shared/utils/apiError';
 import { getAuthHeaders, getAuthHeadersWithJson } from '@shared/utils/authHeaders';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL_NEED;
@@ -181,31 +182,35 @@ export function ApprovalsPage() {
   const handleActivateEntity = async (entity: PendingEntity) => {
     setActionLoading(true);
     setError('');
+    setSuccess('');
     try {
-      await fetch(`${BASE_URL}/api/v1/serve-need/entity/edit/${entity.id}`, {
+      const response = await fetch(`${BASE_URL}/api/v1/serve-need/entity/edit/${entity.id}`, {
         method: 'PUT',
         headers: getAuthHeadersWithJson(),
         body: JSON.stringify({ ...entity, status: 'Active' }),
       });
+      await requireOk(response, 'Failed to activate entity.');
       setPendingEntities((prev) => prev.filter((e) => e.id !== entity.id));
       setSuccess(`Entity "${entity.name}" activated.`);
       setTimeout(() => setSuccess(''), 4000);
-    } catch { setError('Failed to activate entity.'); }
+    } catch (err) { setError(actionErrorMessage(err, 'Failed to activate entity.')); }
     finally { setActionLoading(false); }
   };
 
   const handleApproveNeed = async (need: PendingNeed) => {
     setActionLoading(true);
     setError('');
+    setSuccess('');
     try {
-      await fetch(`${BASE_URL}/api/v1/serve-need/need/status/${need.id}?status=Approved`, {
+      const response = await fetch(`${BASE_URL}/api/v1/serve-need/need/status/${need.id}?status=Approved`, {
         method: 'PUT',
         headers: getAuthHeaders(),
       });
+      await requireOk(response, 'Failed to approve need.');
       setPendingNeeds((prev) => prev.filter((n) => n.id !== need.id));
       setSuccess(`Need "${need.name}" approved.`);
       setTimeout(() => setSuccess(''), 4000);
-    } catch { setError('Failed to approve need.'); }
+    } catch (err) { setError(actionErrorMessage(err, 'Failed to approve need.')); }
     finally { setActionLoading(false); }
   };
 
@@ -219,25 +224,28 @@ export function ApprovalsPage() {
     if (!rejectTarget || !rejectReason.trim()) { setError('Reason is required.'); return; }
     setActionLoading(true);
     setError('');
+    setSuccess('');
     try {
       if (rejectTarget.type === 'entity') {
-        await fetch(`${BASE_URL}/api/v1/serve-need/entity/edit/${rejectTarget.id}`, {
+        const response = await fetch(`${BASE_URL}/api/v1/serve-need/entity/edit/${rejectTarget.id}`, {
           method: 'PUT',
           headers: getAuthHeadersWithJson(),
           body: JSON.stringify({ status: 'Inactive' }),
         });
+        await requireOk(response, 'Failed to reject entity.');
         setPendingEntities((prev) => prev.filter((e) => e.id !== rejectTarget.id));
       } else if (rejectTarget.type === 'need') {
-        await fetch(`${BASE_URL}/api/v1/serve-need/need/status/${rejectTarget.id}?status=Rejected`, {
+        const response = await fetch(`${BASE_URL}/api/v1/serve-need/need/status/${rejectTarget.id}?status=Rejected`, {
           method: 'PUT',
           headers: getAuthHeaders(),
         });
+        await requireOk(response, 'Failed to reject need.');
         setPendingNeeds((prev) => prev.filter((n) => n.id !== rejectTarget.id));
       }
       setSuccess(`"${rejectTarget.name}" rejected.`);
       setRejectDialog(false);
       setTimeout(() => setSuccess(''), 4000);
-    } catch { setError('Failed to reject.'); }
+    } catch (err) { setError(actionErrorMessage(err, 'Failed to reject.')); }
     finally { setActionLoading(false); }
   };
 
@@ -282,7 +290,7 @@ export function ApprovalsPage() {
       />
 
       {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {error && !rejectDialog && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
       {/* Tabs: All, Entities, Needs, Rejected */}
       <Tabs
@@ -432,6 +440,7 @@ export function ApprovalsPage() {
       <Dialog open={rejectDialog} onClose={() => setRejectDialog(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Reject — {rejectTarget?.name}</DialogTitle>
         <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           <TextField
             label="Reason *"
             value={rejectReason}

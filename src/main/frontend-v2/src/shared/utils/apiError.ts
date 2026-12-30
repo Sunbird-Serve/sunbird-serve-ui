@@ -14,3 +14,18 @@ export async function readErrorMessage(resp: Response, fallback: string): Promis
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
+
+// fetch resolves successfully for HTTP error responses as well as HTTP 2xx.
+export async function requireOk(resp: Response, fallback: string): Promise<void> {
+  if (!resp.ok) throw new Error(await readErrorMessage(resp, fallback));
+}
+
+export function actionErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && 'data' in error) {
+    const data = error.data;
+    if (data && typeof data === 'object' && 'message' in data &&
+        typeof data.message === 'string' && data.message.trim()) return data.message;
+  }
+  return fallback;
+}

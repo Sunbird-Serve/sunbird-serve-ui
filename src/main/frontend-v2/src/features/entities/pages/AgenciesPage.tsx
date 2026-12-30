@@ -36,6 +36,7 @@ import CorporateFareIcon from '@mui/icons-material/CorporateFare';
 import { useGetAgenciesQuery, useGetAllVolunteersQuery } from '@features/volunteers/api/volunteersApi';
 import { PageHeader } from '@shared/components';
 import { getAuthHeadersWithJson } from '@shared/utils/authHeaders';
+import { actionErrorMessage, requireOk } from '@shared/utils/apiError';
 import { apiUrl } from '@shared/utils/apiUrls';
 
 
@@ -140,11 +141,12 @@ export function AgenciesPage() {
     if (!form.type) { setError('Agency type is required.'); return; }
     setSaving(true);
     setError('');
+    setSuccess('');
     try {
       const headers = getAuthHeadersWithJson();
       if (editingId) {
         // Update
-        await fetch(apiUrl(`/api/v1/serve-volunteering/agency/${editingId}`), {
+        const response = await fetch(apiUrl(`/api/v1/serve-volunteering/agency/${editingId}`), {
           method: 'PUT',
           headers,
           body: JSON.stringify({
@@ -155,10 +157,11 @@ export function AgenciesPage() {
             phone: form.phone,
           }),
         });
+        await requireOk(response, 'Failed to save agency.');
         setSuccess(`Agency "${form.name}" updated.`);
       } else {
         // Create
-        await fetch(apiUrl(`/api/v1/serve-volunteering/agency/create`), {
+        const response = await fetch(apiUrl(`/api/v1/serve-volunteering/agency/create`), {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -170,13 +173,14 @@ export function AgenciesPage() {
             status: 'Active',
           }),
         });
+        await requireOk(response, 'Failed to save agency.');
         setSuccess(`Agency "${form.name}" created.`);
       }
       setDialog(false);
       refetch();
       setTimeout(() => setSuccess(''), 4000);
-    } catch {
-      setError('Failed to save agency.');
+    } catch (err) {
+      setError(actionErrorMessage(err, 'Failed to save agency.'));
     } finally {
       setSaving(false);
     }
